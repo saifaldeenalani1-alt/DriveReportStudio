@@ -435,7 +435,7 @@ window.autoMarkTodayFromFolders = function(overwriteExisting) {
 
   const normalizedFolders = folders.map(normalizeArabicName);
   const days = lastDays();
-  const todayIso = days[days.length - 1];
+  const todayIso = toIsoLocal(days[days.length - 1]);
   const projects = getProjects();
   if (!projects.length) return;
 
