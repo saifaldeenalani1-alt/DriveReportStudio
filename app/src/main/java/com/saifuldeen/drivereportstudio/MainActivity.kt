@@ -86,6 +86,9 @@ fun MainAppShell(prefs: Prefs) {
     var availableUpdate by remember { mutableStateOf<ReleaseInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
     var updateProgress by remember { mutableIntStateOf(0) }
+    var downloadedMb by remember { mutableStateOf("0.0") }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var updateError by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         availableUpdate = AppUpdater.checkForUpdate()
@@ -94,7 +97,13 @@ fun MainAppShell(prefs: Prefs) {
     if (availableUpdate != null) {
         val rel = availableUpdate!!
         AlertDialog(
-            onDismissRequest = { if (!isDownloadingUpdate) availableUpdate = null },
+            onDismissRequest = {
+                if (!isDownloadingUpdate) {
+                    availableUpdate = null
+                    downloadedApkFile = null
+                    updateError = ""
+                }
+            },
             title = { Text("يتوفر تحديث جديد (v${rel.versionName})") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -103,34 +112,76 @@ fun MainAppShell(prefs: Prefs) {
                         else "يتوفر إصدار أحدث من التطبيق على GitHub."
                     )
                     if (isDownloadingUpdate) {
-                        LinearProgressIndicator(
-                            progress = { updateProgress / 100f },
-                            modifier = Modifier.fillMaxWidth(),
+                        if (updateProgress in 0..100) {
+                            LinearProgressIndicator(
+                                progress = { updateProgress / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text("جاري التحميل: $updateProgress% ($downloadedMb MB)", fontSize = 12.sp)
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text("جاري التحميل: $downloadedMb MB", fontSize = 12.sp)
+                        }
+                    }
+                    if (downloadedApkFile != null && !isDownloadingUpdate) {
+                        Text(
+                            "✔ اكتمل التحميل ($downloadedMb MB). اضغط تثبيت التحديث الآن.",
+                            color = Color(0xFF107C41),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
                         )
-                        Text("جاري التحميل: $updateProgress%", fontSize = 12.sp)
+                    }
+                    if (updateError.isNotBlank()) {
+                        Text(updateError, color = Color(0xFFB00020), fontSize = 12.sp)
                     }
                 }
             },
             confirmButton = {
-                Button(
-                    enabled = !isDownloadingUpdate,
-                    onClick = {
-                        scope.launch {
-                            isDownloadingUpdate = true
-                            val ok = AppUpdater.downloadAndInstall(context, rel.downloadUrl) { pct ->
-                                updateProgress = pct
+                if (downloadedApkFile != null && !isDownloadingUpdate) {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF107C41)),
+                        onClick = {
+                            AppUpdater.installApk(context, downloadedApkFile!!)
+                        },
+                    ) {
+                        Text("تثبيت التحديث الآن")
+                    }
+                } else {
+                    Button(
+                        enabled = !isDownloadingUpdate,
+                        onClick = {
+                            scope.launch {
+                                isDownloadingUpdate = true
+                                updateError = ""
+                                updateProgress = 0
+                                downloadedMb = "0.0"
+                                val apk = AppUpdater.downloadUpdate(context, rel.downloadUrl) { pct, bytes, _ ->
+                                    updateProgress = pct
+                                    downloadedMb = String.format(java.util.Locale.US, "%.1f", bytes / (1024.0 * 1024.0))
+                                }
+                                isDownloadingUpdate = false
+                                if (apk != null) {
+                                    downloadedApkFile = apk
+                                    AppUpdater.installApk(context, apk)
+                                } else {
+                                    updateError = "تعذر تحميل التحديث، تأكد من اتصال الإنترنت."
+                                }
                             }
-                            isDownloadingUpdate = false
-                            if (ok) availableUpdate = null
-                        }
-                    },
-                ) {
-                    Text("تحديث الآن")
+                        },
+                    ) {
+                        Text(if (isDownloadingUpdate) "جاري التحميل..." else "تحديث الآن")
+                    }
                 }
             },
             dismissButton = {
                 if (!isDownloadingUpdate) {
-                    TextButton(onClick = { availableUpdate = null }) {
+                    TextButton(
+                        onClick = {
+                            availableUpdate = null
+                            downloadedApkFile = null
+                            updateError = ""
+                        }
+                    ) {
                         Text("لاحقاً")
                     }
                 }
@@ -1205,14 +1256,24 @@ fun SettingsDialog(
                 }
 
                 var updateCheckMsg by remember { mutableStateOf("") }
+                var foundRel by remember { mutableStateOf<ReleaseInfo?>(null) }
+                var isChecking by remember { mutableStateOf(false) }
+                var isManualDownloading by remember { mutableStateOf(false) }
+                var manualPct by remember { mutableIntStateOf(0) }
+                var manualMb by remember { mutableStateOf("0.0") }
+                var manualApk by remember { mutableStateOf<File?>(null) }
+
                 OutlinedButton(
+                    enabled = !isChecking && !isManualDownloading,
                     onClick = {
                         scope.launch {
+                            isChecking = true
                             updateCheckMsg = "جاري التحقق..."
                             val rel = AppUpdater.checkForUpdate()
+                            isChecking = false
                             if (rel != null) {
-                                updateCheckMsg = "يتوفر الإصدار v${rel.versionName} — جاري التحميل..."
-                                AppUpdater.downloadAndInstall(context, rel.downloadUrl) {}
+                                foundRel = rel
+                                updateCheckMsg = "يتوفر الإصدار v${rel.versionName}"
                             } else {
                                 updateCheckMsg = "التطبيق محدث لآخر إصدار (v${BuildConfig.VERSION_NAME})"
                             }
@@ -1222,8 +1283,58 @@ fun SettingsDialog(
                 ) {
                     Text("التحقق من التحديثات (v${BuildConfig.VERSION_NAME})", fontSize = 11.sp)
                 }
+
                 if (updateCheckMsg.isNotBlank()) {
                     Text(updateCheckMsg, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                }
+
+                if (isManualDownloading) {
+                    if (manualPct in 0..100) {
+                        LinearProgressIndicator(
+                            progress = { manualPct / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text("جاري التحميل: $manualPct% ($manualMb MB)", fontSize = 11.sp)
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text("جاري التحميل: $manualMb MB", fontSize = 11.sp)
+                    }
+                }
+
+                if (foundRel != null && manualApk == null && !isManualDownloading) {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                isManualDownloading = true
+                                manualPct = 0
+                                manualMb = "0.0"
+                                val apk = AppUpdater.downloadUpdate(context, foundRel!!.downloadUrl) { pct, bytes, _ ->
+                                    manualPct = pct
+                                    manualMb = String.format(java.util.Locale.US, "%.1f", bytes / (1024.0 * 1024.0))
+                                }
+                                isManualDownloading = false
+                                if (apk != null) {
+                                    manualApk = apk
+                                    AppUpdater.installApk(context, apk)
+                                } else {
+                                    updateCheckMsg = "فشل التحميل، حاول مجدداً."
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("تحميل التحديث v${foundRel!!.versionName}")
+                    }
+                }
+
+                if (manualApk != null && !isManualDownloading) {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF107C41)),
+                        onClick = { AppUpdater.installApk(context, manualApk!!) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("تثبيت التحديث الآن ($manualMb MB)")
+                    }
                 }
 
                 Row(

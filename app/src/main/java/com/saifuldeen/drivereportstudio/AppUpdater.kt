@@ -24,7 +24,9 @@ object AppUpdater {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     suspend fun checkForUpdate(): ReleaseInfo? = withContext(Dispatchers.IO) {
@@ -66,11 +68,11 @@ object AppUpdater {
         }
     }
 
-    suspend fun downloadAndInstall(
+    suspend fun downloadUpdate(
         context: Context,
         url: String,
-        onProgress: (Int) -> Unit,
-    ): Boolean = withContext(Dispatchers.IO) {
+        onProgress: (pct: Int, downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): File? = withContext(Dispatchers.IO) {
         try {
             val dir = File(context.cacheDir, "apk_updates")
             if (!dir.exists()) dir.mkdirs()
@@ -79,11 +81,12 @@ object AppUpdater {
 
             val req = Request.Builder().url(url).build()
             http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@withContext false
-                val body = res.body ?: return@withContext false
+                if (!res.isSuccessful) return@withContext null
+                val body = res.body ?: return@withContext null
                 val total = body.contentLength()
                 var downloaded = 0L
                 val buf = ByteArray(16 * 1024)
+                var lastEmit = 0L
 
                 body.byteStream().use { input ->
                     FileOutputStream(outFile).use { output ->
@@ -92,23 +95,36 @@ object AppUpdater {
                             if (read <= 0) break
                             output.write(buf, 0, read)
                             downloaded += read
-                            if (total > 0) {
-                                onProgress(((downloaded * 100) / total).toInt().coerceIn(0, 100))
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmit >= 150) {
+                                lastEmit = now
+                                val pct = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 100) else -1
+                                withContext(Dispatchers.Main) {
+                                    onProgress(pct, downloaded, total)
+                                }
                             }
                         }
                     }
                 }
-            }
-
-            withContext(Dispatchers.Main) {
-                val authority = "${context.packageName}.fileprovider"
-                val uri = FileProvider.getUriForFile(context, authority, outFile)
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                withContext(Dispatchers.Main) {
+                    onProgress(100, downloaded, if (total > 0) total else downloaded)
                 }
-                context.startActivity(intent)
             }
+            if (outFile.exists() && outFile.length() > 0) outFile else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun installApk(context: Context, apkFile: File): Boolean {
+        return try {
+            val authority = "${context.packageName}.fileprovider"
+            val uri = FileProvider.getUriForFile(context, authority, apkFile)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(intent)
             true
         } catch (_: Exception) {
             false
