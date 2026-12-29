@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1a3c6e">
+  <meta name="description" content="سجّل حالة تقرير كل مشروع لأخر 5 أيام ثم صدّر التقرير كصورة أو PDF">
+  <title>التقرير اليومي للمشاريع</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <header class="app-header">
+    <h1>التقرير اليومي للمشاريع</h1>
+    <p>سجّل حالة تقرير كل مشروع لأخر 5 أيام ثم صدّر التقرير كصورة أو PDF</p>
+  </header>
+
+  <div class="toolbar">
+    <label for="projectName">اسم المشروع الجديد:</label>
+    <input id="projectName" type="text" autocomplete="off" enterkeyhint="done" maxlength="120" placeholder="اسم المشروع الجديد…">
+    <button id="addBtn" class="btn btn-navy">+ إضافة مشروع</button>
+    <button id="toggleDaysBtn" class="btn btn-slate" type="button">إظهار الأيام السابقة</button>
+    <span class="hint">اضغط Enter للإضافة</span>
+  </div>
+
+  <main class="grid-wrap" id="gridWrap">
+    <table id="grid" class="grid" aria-label="جدول التقرير اليومي"></table>
+    <div id="emptyState" class="empty-state" hidden>لا توجد مشاريع مسجلة بعد — أضف اسم مشروع من الأعلى للبدء</div>
+    <p class="cell-hint">اضغط على الخلية للتبديل بين ✓ / ✗ / فارغة &nbsp;•&nbsp; اضغط مطولاً (أو الزر الأيمن) للتفريغ</p>
+  </main>
+
+  <footer class="footer">
+    <span id="statusBar" class="status" role="status">جاهز</span>
+    <div class="actions">
+      <button id="exportPdfBtn" class="btn btn-navy"><span class="lbl-full">تصدير PDF</span><span class="lbl-short">PDF</span></button>
+      <button id="exportPngBtn" class="btn btn-green"><span class="lbl-full">إرسال صورة عبر واتساب</span><span class="lbl-short">واتساب</span></button>
+      <button id="backupBtn" class="btn btn-slate"><span class="lbl-full">نسخ احتياطي <small>(reports.db)</small></span><span class="lbl-short">نسخ احتياطي</span></button>
+      <button id="restoreBtn" class="btn btn-gray"><span class="lbl-full">استيراد <small>(reports.db)</small></span><span class="lbl-short">استيراد</span></button>
+      <input type="file" id="restoreFile" accept=".db,.sqlite,application/octet-stream" hidden>
+    </div>
+  </footer>
+
+  <iframe id="printFrame" title="طباعة التقرير" style="position:fixed;width:0;height:0;border:0;visibility:hidden"></iframe>
+
+  <script src="vendor/sql-wasm.js"></script>
+  <script src="db.js"></script>
+  <script src="report.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
