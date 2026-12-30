@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -259,6 +260,8 @@ fun StudioScreen(
     var imageReloadTick by remember { mutableIntStateOf(0) }
 
     var isSyncing by remember { mutableStateOf(false) }
+    var syncCurrent by remember { mutableIntStateOf(0) }
+    var syncTotal by remember { mutableIntStateOf(0) }
     var statusText by remember { mutableStateOf(prefs.lastSyncStatus) }
     var isResizingAll by remember { mutableStateOf(false) }
     var isMutingVideos by remember { mutableStateOf(false) }
@@ -305,9 +308,13 @@ fun StudioScreen(
     LaunchedEffect(Unit) {
         if (prefs.autoSyncEnabled && prefs.isConnected && StorageManager.listTodayFolderNames(context).isEmpty()) {
             isSyncing = true
+            syncCurrent = 0
+            syncTotal = 0
             statusText = "مزامنة تلقائية لمجلد اليوم..."
-            val res = DriveApi.syncTodayFolder(context, prefs) { prog ->
+            val res = DriveApi.syncTodayFolder(context, prefs) { prog, cur, tot ->
                 statusText = prog
+                syncCurrent = cur
+                syncTotal = tot
             }
             statusText = res.message
             isSyncing = false
@@ -373,9 +380,13 @@ fun StudioScreen(
                             }
                             scope.launch {
                                 isSyncing = true
+                                syncCurrent = 0
+                                syncTotal = 0
                                 statusText = "جاري المزامنة من Google Drive..."
-                                val res = DriveApi.syncTodayFolder(context, prefs) { prog ->
+                                val res = DriveApi.syncTodayFolder(context, prefs) { prog, cur, tot ->
                                     statusText = prog
+                                    syncCurrent = cur
+                                    syncTotal = tot
                                 }
                                 statusText = res.message
                                 isSyncing = false
@@ -586,6 +597,32 @@ fun StudioScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (isSyncing) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.White)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    if (syncTotal > 0) {
+                        val pct = ((syncCurrent * 100) / syncTotal).coerceIn(0, 100)
+                        LinearProgressIndicator(
+                            progress = { syncCurrent.toFloat() / syncTotal.toFloat() },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "جاري التنزيل: $pct% ($syncCurrent / $syncTotal)",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
             // Dates row
             if (availableDates.isNotEmpty()) {
                 LazyRow(
@@ -609,6 +646,7 @@ fun StudioScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -618,7 +656,7 @@ fun StudioScreen(
                         mediaFilter = MediaFilter.ALL
                         openedFolderName = null
                     },
-                    label = { Text("المجلدات ($totalFoldersCount)") },
+                    label = { Text("المجلدات ($totalFoldersCount)", maxLines = 1, softWrap = false, fontSize = 12.sp) },
                 )
                 FilterChip(
                     selected = mediaFilter == MediaFilter.IMAGES_ONLY,
@@ -627,7 +665,7 @@ fun StudioScreen(
                         openedFolderName = null
                     },
                     leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("صور فقط ($totalImagesCount)") },
+                    label = { Text("صور فقط ($totalImagesCount)", maxLines = 1, softWrap = false, fontSize = 12.sp) },
                 )
                 FilterChip(
                     selected = mediaFilter == MediaFilter.VIDEOS_ONLY,
@@ -636,7 +674,7 @@ fun StudioScreen(
                         openedFolderName = null
                     },
                     leadingIcon = { Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("فيديوهات فقط ($totalVideosCount)") },
+                    label = { Text("فيديوهات فقط ($totalVideosCount)", maxLines = 1, softWrap = false, fontSize = 12.sp) },
                 )
             }
 

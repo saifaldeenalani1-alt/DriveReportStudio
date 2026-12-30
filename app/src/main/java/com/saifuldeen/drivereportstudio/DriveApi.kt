@@ -206,49 +206,57 @@ object DriveApi {
     suspend fun syncTodayFolder(
         context: Context,
         prefs: Prefs,
-        onProgress: ((String) -> Unit)? = null,
+        onProgress: ((msg: String, current: Int, total: Int) -> Unit)? = null,
     ): SyncResult = withContext(Dispatchers.IO) {
         try {
             StorageManager.cleanupOldReports(context, prefs.retentionDays)
             val token = ensureValidAccessToken(prefs)
             val todayStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
 
-            onProgress?.invoke("البحث عن المجلد: ${prefs.driveFolderName}")
+            onProgress?.invoke("البحث عن المجلد: ${prefs.driveFolderName}", 0, 0)
             val parentId = findFolderId(token, prefs.driveFolderName, parentId = null)
                 ?: return@withContext SyncResult(
                     false, 0, 0, "لم يتم العثور على المجلد '${prefs.driveFolderName}' في Google Drive."
                 )
 
-            onProgress?.invoke("البحث عن مجلد اليوم: $todayStr")
+            onProgress?.invoke("البحث عن مجلد اليوم: $todayStr", 0, 0)
             val todayId = findFolderId(token, todayStr, parentId = parentId)
                 ?: return@withContext SyncResult(
                     false, 0, 0, "مجلد اليوم ($todayStr) غير موجود بعد في Google Drive."
                 )
 
             val localTodayDir = StorageManager.getDateDir(context, todayStr)
-            var downloaded = 0
+            val pendingDownloads = mutableListOf<Pair<String, File>>()
             var skipped = 0
 
-            fun syncFolderRecursive(driveFolderId: String, localDir: File) {
+            onProgress?.invoke("جاري حصر ملفات اليوم...", 0, 0)
+            fun collectRecursive(driveFolderId: String, localDir: File) {
                 if (!localDir.exists()) localDir.mkdirs()
                 val children = listFolderChildren(token, driveFolderId)
                 for (child in children) {
                     if (child.mimeType == "application/vnd.google-apps.folder") {
-                        syncFolderRecursive(child.id, File(localDir, sanitizeName(child.name)))
+                        collectRecursive(child.id, File(localDir, sanitizeName(child.name)))
                     } else {
                         val target = File(localDir, sanitizeName(child.name))
                         if (target.exists() && (StorageManager.isFileResized(localTodayDir, target) || StorageManager.isFileMuted(localTodayDir, target) || (child.size > 0 && target.length() == child.size))) {
                             skipped++
-                            continue
+                        } else {
+                            pendingDownloads.add(child.id to target)
                         }
-                        onProgress?.invoke("تنزيل: ${localDir.name}/${child.name}")
-                        downloadFile(token, child.id, target)
-                        downloaded++
                     }
                 }
             }
 
-            syncFolderRecursive(todayId, localTodayDir)
+            collectRecursive(todayId, localTodayDir)
+            val total = pendingDownloads.size
+            var downloaded = 0
+
+            for ((fileId, target) in pendingDownloads) {
+                downloaded++
+                onProgress?.invoke("تنزيل ($downloaded/$total): ${target.parentFile?.name}/${target.name}", downloaded, total)
+                downloadFile(token, fileId, target)
+            }
+
             val msg = "تمت المزامنة: نُزّل $downloaded ملفاً (تم تخطي $skipped موجود مسبقاً)."
             prefs.lastSyncStatus = msg
             SyncResult(true, downloaded, skipped, msg)

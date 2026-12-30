@@ -411,6 +411,7 @@ function wireEvents() {
 
 function normalizeArabicName(s) {
   return String(s || "")
+    .replace(/[-_\/\\／،.,()]+/g, " ")
     .trim()
     .replace(/\s+/g, " ")
     .replace(/[أإآ]/g, "ا")
